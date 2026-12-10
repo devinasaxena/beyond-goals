@@ -1,0 +1,408 @@
+---
+title: "Beyond Goals"
+subtitle: "Identifying Overlooked Attacking Talent Through Expected Goals and Performance Analytics"
+author: "Devina Saxena"
+format:
+  gfm:
+    toc: true
+    output-file: Beyond_Goals_Report.md
+  html:
+    toc: true
+    theme: cosmo
+    embed-resources: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+## Executive Summary
+
+A player's goal tally tells us how often they scored, but not necessarily how consistently they found themselves in promising scoring positions. For recruitment departments, distinguishing between these two aspects of attacking performance can help identify players who warrant closer investigation.
+
+Using StatsBomb's event data from the 2015/16 English Premier League season, this project develops an expected goals (xG) model and a recruitment screening framework that compares actual scoring output with underlying opportunity quality.
+
+The analysis covers 9,799 eligible shots across 380 matches and 452 players. The extended expected goals model achieves an out-of-sample AUC of 0.743, outperforming a simpler geometric baseline.
+
+Combining predictions from the developed model with StatsBomb's expected goals estimates identifies nine persistent scouting candidates across two minimum shot thresholds.
+
+Among these candidates, Wilfried Bony exhibits the largest consensus ranking gap, Aleksandar Mitrović accumulates the highest total expected goals, and Christian Benteke records the highest average shot quality according to the developed model.
+
+These findings provide a starting point for further scouting rather than definitive signing recommendations.
+
+## 1. Recruitment Objective
+
+Traditional attacking statistics, particularly goals scored, capture realized performance. However, goals are relatively infrequent events influenced by opportunity quality, finishing ability, defensive pressure and randomness.
+
+A recruitment analyst may therefore benefit from examining the opportunities underlying a player's scoring record.
+
+This project investigates three questions:
+
+- How accurately can scoring probabilities be estimated using shot geometry and observable shot characteristics?
+- Which players accumulate stronger scoring opportunities than their actual goal totals suggest?
+- Do these scouting signals persist across different expected goals models and minimum shot requirements?
+
+The objective is to construct a transparent and reproducible historical recruitment screen.
+
+## 2. Data and Infrastructure
+
+### Data Source
+
+The analysis uses StatsBomb Open Data for the 2015/16 English Premier League season.
+
+| Dataset characteristic | Value |
+|:---|---:|
+| Matches | 380 |
+| Teams | 20 |
+| Original shots | 9,908 |
+| Eligible shots | 9,799 |
+| Eligible goals | 904 |
+| Players with eligible shots | 452 |
+| Players with at least 30 eligible shots | 117 |
+
+### Data Preparation
+
+The original event records were retrieved from StatsBomb's public repository and transformed into a structured shot-level dataset.
+
+The analysis excludes penalties, shots classified under the Other body-part category, and one direct corner attempt outside the selected coordinate range.
+
+The resulting dataset contains open-play shots and direct free-kick attempts.
+
+Missing values, duplicate shot identifiers and coordinate ranges were examined during preprocessing.
+
+### Relational Database
+
+A SQLite database was constructed to organize the data into three related tables:
+
+- `matches`: Match identifiers, dates, teams and results.
+- `players`: Unique player identifiers and standardized names.
+- `shots`: Shot characteristics, outcomes and expected goals estimates.
+
+Primary and foreign keys establish relationships between the tables. Player identifiers, rather than player names, are used when aggregating performance to avoid inconsistencies caused by alternative spellings.
+
+The database allows player-level statistics to be retrieved through SQL and integrated into the R analytical workflow.
+
+## 3. Understanding Shot Quality
+
+### Distance from Goal
+
+One of the most intuitive determinants of scoring probability is the distance between the shot location and the goal.
+
+Distance is calculated using the recorded shot coordinates and the center of the goal on StatsBomb's standardized pitch.
+
+$$
+d = \sqrt{(120-x)^2+(40-y)^2}
+$$
+
+Here, $x$ and $y$ represent the recorded shot location. Distance is expressed in standardized pitch-coordinate units rather than physical meters.
+
+![Shot conversion by distance](figures/01_distance_conversion.png)
+
+Scoring probability generally declines as distance from goal increases. However, distance alone does not fully describe the difficulty of a scoring opportunity.
+
+### Shooting Angle
+
+Two shots taken from the same distance may offer substantially different views of the goal.
+
+Shooting angle therefore provides an additional measure of opportunity quality by capturing the angle subtended by the goalposts at the shot location.
+
+![Spatial distribution of shot quality](figures/02_shot_quality_map.png)
+
+The spatial distribution of expected goals illustrates why shot volume alone is an incomplete measure of attacking output. Opportunities from central positions close to goal generally receive higher expected scoring probabilities.
+
+## 4. Expected Goals Model
+
+Expected goals represents the estimated probability that a particular shot results in a goal.
+
+Because the outcome is binary, logistic regression provides an interpretable starting point for modeling scoring probabilities.
+
+$$
+P(Y_i=1 \mid X_i)
+=
+\frac{1}{1+\exp(-\eta_i)}
+$$
+
+Two model specifications are developed.
+
+### Model 1: Geometric Baseline
+
+$$
+\eta_i=\beta_0+\beta_1d_i+\beta_2\theta_i
+$$
+
+The baseline model includes shot distance and shooting angle.
+
+### Model 2: Extended Expected Goals Model
+
+$$
+\eta_i=\beta_0+\beta_1d_i+\beta_2\theta_i
++\beta_3H_i+\beta_4F_i
+$$
+
+Where:
+
+- $d_i$ represents shot distance.
+- $\theta_i$ represents shooting angle.
+- $H_i$ indicates a headed attempt.
+- $F_i$ indicates a direct free-kick attempt.
+
+The extended specification incorporates additional information about how the shot was taken.
+
+StatsBomb's existing expected goals estimates are not used as explanatory variables. Instead, they serve as an external performance benchmark.
+
+### Training and Testing
+
+The dataset is divided at the match level:
+
+| Sample | Matches | Shots |
+|:---|---:|---:|
+| Training | 304 | 7,876 |
+| Testing | 76 | 1,923 |
+
+All shots from a particular match belong to the same partition. This prevents shots from the same match appearing in both training and testing datasets.
+
+## 5. Model Validation
+
+Three complementary evaluation metrics are used:
+
+- **ROC-AUC:** Ability to rank scoring opportunities according to their likelihood of becoming goals.
+- **Brier score:** Mean squared error of predicted scoring probabilities.
+- **Log loss:** Evaluates probabilistic predictions and penalizes confidently incorrect estimates.
+
+| Model | ROC-AUC | Brier Score | Log Loss |
+|:---|---:|---:|---:|
+| Constant baseline | 0.500 | 0.0810 | 0.300 |
+| Geometric model | 0.719 | 0.0759 | 0.274 |
+| Extended xG model | 0.743 | 0.0745 | 0.267 |
+| StatsBomb benchmark | 0.785 | 0.0680 | 0.247 |
+
+![Out-of-sample ROC comparison](figures/03_roc_comparison.png)
+
+Adding body-part and shot-type information improves performance across all three evaluation metrics relative to the geometric baseline.
+
+The extended model achieves an AUC of 0.743, indicating that it provides useful discrimination between scoring and non-scoring attempts.
+
+StatsBomb achieves stronger performance, illustrating the limitations of a comparatively simple model with a restricted set of explanatory variables.
+
+### Probability Calibration
+
+Discrimination measures whether the model ranks shots appropriately, but recruitment analysis also requires meaningful probability estimates.
+
+Calibration is assessed by dividing test-set predictions into ten approximately equal-sized groups and comparing their mean predicted probabilities with observed scoring rates.
+
+![Probability calibration](figures/04_calibration.png)
+
+The calibration analysis provides an additional diagnostic of the reliability of estimated scoring probabilities.
+
+The extended model is selected for the subsequent player-level analysis.
+
+## 6. From Shot Predictions to Player Performance
+
+### Out-of-Fold Expected Goals
+
+To evaluate players across the entire season without generating predictions from models trained on those same matches, five-fold cross-validation is conducted at the match level.
+
+Each fold contains 76 matches. The model is trained on four folds and used to predict the remaining fold. This process is repeated until every eligible shot has received an out-of-fold prediction.
+
+Across the complete analytical dataset:
+
+| Metric | Value |
+|:---|---:|
+| Shots receiving predictions | 9,799 |
+| Missing predictions | 0 |
+| Actual goals | 904 |
+| Total expected goals | 903.63 |
+| Mean predicted scoring probability | 9.22% |
+
+The close agreement between aggregate expected and actual goals is encouraging, although aggregate agreement alone does not establish player-level predictive accuracy.
+
+### Player-Level Metrics
+
+Shot-level predictions are aggregated using unique player identifiers.
+
+For each player, the analysis calculates:
+
+- Total eligible shots.
+- Actual goals.
+- Total expected goals.
+- StatsBomb expected goals.
+- Expected goals per shot.
+- Conversion rate.
+- Goals minus expected goals.
+
+A minimum of 30 eligible shots is initially required to reduce the influence of very small samples.
+
+![Actual goals compared with expected goals](figures/05_player_performance.png)
+
+Players above the diagonal scored more goals than the model expected, while players below it scored fewer.
+
+Finishing overperformance and underperformance should not automatically be interpreted as persistent individual abilities. Both may reflect randomness or factors not included in the model.
+
+## 7. Recruitment Screening Framework
+
+A ranking-gap indicator is constructed to identify players whose expected goal rankings are stronger than their actual goal rankings.
+
+For each player:
+
+$$
+G_i=R_{goals,i}-R_{xG,i}
+$$
+
+Where a lower numerical rank represents stronger performance.
+
+A positive ranking gap indicates that a player's expected goals position is stronger than their actual goals position within the eligible population.
+
+To reduce reliance on a single model, candidates must satisfy four conditions:
+
+1. A positive ranking gap under the developed model.
+2. A positive ranking gap under StatsBomb.
+3. Actual goals below the developed model's expected goals.
+4. Actual goals below StatsBomb's expected goals.
+
+The consensus ranking gap is calculated as the average of the two model-specific ranking gaps:
+
+$$
+C_i=\frac{G_{model,i}+G_{StatsBomb,i}}{2}
+$$
+
+This measure is a descriptive scouting indicator rather than a validated predictor of future performance.
+
+## 8. Sensitivity Analysis
+
+The initial screening process uses a minimum of 30 eligible shots.
+
+To investigate whether candidate selection depends heavily on this threshold, the analysis is repeated using a minimum of 50 shots. Rankings are recalculated within the corresponding eligible population.
+
+Nine players satisfy the screening criteria under both thresholds.
+
+| Player | Gap: 30 shots | Gap: 50 shots |
+|:---|---:|---:|
+| Wilfried Bony | 32.0 | 21.0 |
+| Aaron Ramsey | 20.0 | 17.5 |
+| Aleksandar Mitrović | 14.5 | 13.5 |
+| Marko Arnautović | 9.5 | 9.5 |
+| Erik Lamela | 8.0 | 9.0 |
+| Christian Benteke | 8.5 | 8.5 |
+| Matt Ritchie | 9.5 | 5.0 |
+| Memphis Depay | 29.0 | 4.5 |
+| Jason Puncheon | 23.0 | 2.0 |
+
+The ranking gaps for Depay and Puncheon decrease substantially under the stricter threshold, while Mitrović, Benteke and Arnautović exhibit relatively stable gaps.
+
+Because the size and composition of the eligible population change, raw ranking gaps are not directly comparable across thresholds. Persistence of candidate selection is therefore the primary robustness criterion.
+
+## 9. Final Scouting Shortlist
+
+![Persistent recruitment candidates](figures/06_scouting_shortlist.png)
+
+| Player | Shots | Goals | Model xG | StatsBomb xG |
+|:---|---:|---:|---:|---:|
+| Wilfried Bony | 60 | 4 | 6.37 | 6.50 |
+| Aaron Ramsey | 67 | 5 | 6.50 | 7.37 |
+| Aleksandar Mitrović | 77 | 7 | 9.51 | 9.95 |
+| Marko Arnautović | 68 | 7 | 7.11 | 8.10 |
+| Erik Lamela | 59 | 5 | 6.25 | 5.87 |
+| Christian Benteke | 63 | 8 | 8.86 | 10.20 |
+| Matt Ritchie | 79 | 4 | 4.77 | 4.64 |
+| Memphis Depay | 56 | 2 | 4.01 | 4.38 |
+| Jason Puncheon | 53 | 2 | 3.80 | 3.58 |
+
+### Priority Profile: Aleksandar Mitrović
+
+**Strong underlying attacking output**
+
+Mitrović accumulated 9.51 expected goals from 77 eligible shots, compared with seven actual goals. StatsBomb independently estimates his opportunities at 9.95 expected goals.
+
+He records the highest total expected goals among the nine persistent candidates under both models.
+
+His expected goals per shot of approximately 0.124 also exceeds the dataset-wide average of 0.092.
+
+Mitrović therefore represents an interesting combination of opportunity volume, opportunity quality and cross-model agreement.
+
+Further scouting should examine his movement inside the penalty area, shot selection, tactical role and finishing consistency.
+
+### Priority Profile: Wilfried Bony
+
+**Largest persistent ranking discrepancy**
+
+Bony scored four goals from opportunities estimated at approximately 6.37 and 6.50 goals by the two models.
+
+His consensus ranking gap remains the largest among persistent candidates under both shot thresholds.
+
+This discrepancy suggests that a ranking based exclusively on goals may provide an incomplete representation of his attacking contribution during the season.
+
+Further investigation should examine whether his opportunity volume was sustainable and whether his finishing shortfall reflects persistent technical limitations or temporary variation.
+
+### Priority Profile: Christian Benteke
+
+**High average opportunity quality**
+
+Benteke generated approximately 8.86 expected goals across 63 eligible shots, producing an average of 0.141 expected goals per shot.
+
+This is the highest average shot quality according to the developed model among the nine persistent candidates.
+
+His profile illustrates why recruitment departments should consider the quality of opportunities alongside total scoring output.
+
+Video analysis could investigate his positioning, aerial ability, movement and dependence on particular types of service.
+
+## 10. Recruitment Applications
+
+The proposed framework could be integrated into an initial recruitment process.
+
+### Stage 1: Statistical Screening
+
+Identify players whose underlying attacking indicators warrant further investigation.
+
+### Stage 2: Contextual Evaluation
+
+Incorporate playing time, position, age, team strength, tactical role, opponent quality and historical performance.
+
+### Stage 3: Video Scouting
+
+Examine movement, decision-making, technical execution and the circumstances surrounding scoring opportunities.
+
+### Stage 4: Recruitment Assessment
+
+Evaluate tactical compatibility, financial cost, contract circumstances and potential contribution to the team's objectives.
+
+The statistical shortlist is intended to support the first stage rather than replace the remaining stages.
+
+## 11. Limitations and Future Research
+
+Several limitations affect the interpretation of this analysis.
+
+**Historical sample:** The study covers a single Premier League season. It does not establish whether the identified players improved in subsequent seasons.
+
+**Playing-time exposure:** Total expected goals and shot counts are not adjusted for minutes played. Players with greater playing time have more opportunities to accumulate attacking output.
+
+**Positional differences:** The screening process compares players across different tactical roles, which may create misleading comparisons.
+
+**Model specification:** The developed model excludes defensive pressure, goalkeeper positioning, preceding actions and other contextual information that influences scoring probability.
+
+**Finishing uncertainty:** A negative goals-minus-xG value may reflect poor finishing, randomness or model error. It does not guarantee future improvement.
+
+**Financial valuation:** Transfer fees, wages and contract data are not included. Consequently, the analysis cannot establish that a player is financially undervalued.
+
+Future research could incorporate multiple seasons, expected goals per 90 minutes, position-specific comparisons, richer event features and subsequent-season performance.
+
+These extensions would allow the scouting framework to be evaluated as a predictive recruitment tool rather than solely a historical screening exercise.
+
+## Conclusion
+
+Goals provide an essential measure of attacking performance, but they do not capture the complete process through which scoring opportunities arise.
+
+By combining expected goals modeling, SQL-based data organization, out-of-sample validation and player-level sensitivity analysis, this project demonstrates how underlying attacking indicators can complement conventional scoring statistics.
+
+The nine persistent candidates illustrate the value of examining opportunity volume and quality alongside realized outcomes.
+
+Rather than identifying a single player to recruit, the framework offers a transparent way to prioritize further investigation and support more informed recruitment decisions.
+
+## Data Source and Reproducibility
+
+Data: [StatsBomb Open Data](https://github.com/statsbomb/open-data).
+
+Competition: English Premier League, 2015/16.
+
+All analytical scripts, exported results and visualizations are available in the accompanying GitHub repository.
+
+The workflow is implemented using R, SQLite, SQL and Git. Scripts are organized sequentially, from data collection and preprocessing through model development and recruitment screening.
